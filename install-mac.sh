@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SRC_DIR="$ROOT_DIR/src"
 CONFIG_DIR="$HOME/.video-downloader"
 CONFIG_FILE="$CONFIG_DIR/config.txt"
 APP_DIR="$HOME/Applications"
@@ -15,23 +16,27 @@ echo ""
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-if ! command -v yt-dlp >/dev/null 2>&1; then
-  echo "[!] yt-dlp not found. Install it with:"
-  echo "    brew install yt-dlp ffmpeg"
-  echo ""
-fi
+# Auto-install missing dependencies via Homebrew if available
+MISSING=()
+command -v yt-dlp >/dev/null 2>&1 || MISSING+=(yt-dlp)
+command -v ffmpeg >/dev/null 2>&1 || MISSING+=(ffmpeg)
 
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "[!] ffmpeg not found (required for MP4 merging and GIF conversion). Install it with:"
-  echo "    brew install ffmpeg"
-  echo ""
+if [ "${#MISSING[@]}" -gt 0 ]; then
+  if command -v brew >/dev/null 2>&1; then
+    echo "[..] Installing missing dependencies via Homebrew: ${MISSING[*]}"
+    brew install "${MISSING[@]}"
+  else
+    echo "[!] Missing dependencies: ${MISSING[*]}"
+    echo "    Install Homebrew (https://brew.sh) and run: brew install ${MISSING[*]}"
+    echo ""
+  fi
 fi
 
 mkdir -p "$CONFIG_DIR" "$APP_DIR"
 
 if [ ! -f "$CONFIG_FILE" ]; then
-  if [ -f "$SCRIPT_DIR/../config.default.txt" ]; then
-    cp "$SCRIPT_DIR/../config.default.txt" "$CONFIG_FILE"
+  if [ -f "$SRC_DIR/config.default.txt" ]; then
+    cp "$SRC_DIR/config.default.txt" "$CONFIG_FILE"
   else
     cat > "$CONFIG_FILE" <<'EOF'
 # video-downloader Settings
@@ -74,7 +79,6 @@ if [ -f "$CONFIG_FILE" ]; then
   done < "$CONFIG_FILE"
 fi
 
-# Expand leading ~ in DOWNLOAD_DIR
 if [ -z "$DOWNLOAD_DIR" ]; then
   DOWNLOAD_DIR="$HOME/Movies/video-downloader"
 else
@@ -82,7 +86,6 @@ else
 fi
 mkdir -p "$DOWNLOAD_DIR"
 
-# Parse ytdlp://download?mode=mp4&url=... safely via python3
 PARSED="$(python3 - "$RAW_URI" <<'PYEOF'
 import sys, urllib.parse
 raw = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -261,21 +264,21 @@ PLIST="$APP_PATH/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ytdlp" "$PLIST"
 
-# Register app with Launch Services
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 if [ -x "$LSREGISTER" ]; then
   "$LSREGISTER" -f "$APP_PATH"
 fi
 
-echo "[OK] Registered ytdlp:// protocol in macOS ($APP_PATH)."
-echo "[OK] Config file: $CONFIG_FILE"
-echo "[OK] Default download folder: $HOME/Movies/video-downloader"
+echo "[OK] Setup complete!"
+echo "[OK] Downloads folder: $HOME/Movies/video-downloader"
+echo "[OK] Config file:      $CONFIG_FILE"
 echo ""
-echo "Next step: Import \"bookmarks.html\" in your browser's Bookmark Manager"
-echo "(Cmd+Option+B -> Menu -> Import bookmarks) to add save-mp4 and save-gif with custom icons."
+echo "Last step — add the bookmarks with custom icons:"
+echo "  1. Open your browser's Bookmark Manager (Cmd + Option + B)"
+echo "  2. Menu (top-right) -> Import bookmarks -> select \"bookmarks.html\""
+echo "  3. Move \"save-mp4\" and \"save-gif\" to your Bookmarks Bar"
 echo ""
-if [ -f "$SCRIPT_DIR/../browser-buttons.html" ]; then
-  echo "Opening browser-buttons.html..."
-  open "$SCRIPT_DIR/../browser-buttons.html"
+
+if [ -f "$ROOT_DIR/bookmarks.html" ]; then
+  open -R "$ROOT_DIR/bookmarks.html"
 fi
-echo "Setup complete!"

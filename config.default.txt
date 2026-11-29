@@ -1,0 +1,19 @@
+# yt-dlp Hızlı İndirici Ayarları
+# Değişiklik yapmak için bu dosyayı düzenleyip kaydetmeniz yeterlidir.
+
+# Videoların kaydedileceği klasör (boş bırakırsanız varsayılan klasör kullanılır)
+# Windows varsayılan: %USERPROFILE%\Videos\yt-dlp
+# Mac varsayılan:     ~/Movies/yt-dlp
+DOWNLOAD_DIR=
+
+# Maksimum çözünürlük uzun kenar sınırı (px)
+# 1920 = Full HD / 1K (1920x1080 yatay, 1080x1920 dikey, 1280x1280 kare videolar tam boyutta iner;
+# 2K/4K gibi daha büyük videolar otomatik olarak 1080p seviyesine düşürülür.)
+MAX_SIDE=1920
+
+# Playlist/Mix linkine tıklanınca sadece o videoyu indir (true / false)
+NO_PLAYLIST=true
+
+# GIF dönüştürme ayarları ("save-gif" butonu kullanıldığında)
+GIF_FPS=15
+GIF_MAX_WIDTH=640

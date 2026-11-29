@@ -2,7 +2,7 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 
 scriptDir = fso.GetParentFolderName(WScript.ScriptFullName)
-psScript = fso.BuildPath(scriptDir, "ytdlp-handler.ps1")
+psScript = fso.BuildPath(scriptDir, "handler.ps1")
 
 uriArg = ""
 If WScript.Arguments.Count > 0 Then

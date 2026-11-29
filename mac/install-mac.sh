@@ -2,27 +2,27 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-CONFIG_DIR="$HOME/.ytdlp-quick"
+CONFIG_DIR="$HOME/.video-downloader"
 CONFIG_FILE="$CONFIG_DIR/config.txt"
 APP_DIR="$HOME/Applications"
-APP_PATH="$APP_DIR/YTDLPQuick.app"
+APP_PATH="$APP_DIR/VideoDownloader.app"
 
 echo ""
 echo "============================================"
-echo "   yt-dlp Hizli Indirici - macOS Kurulumu"
+echo "   video-downloader - macOS Setup"
 echo "============================================"
 echo ""
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 if ! command -v yt-dlp >/dev/null 2>&1; then
-  echo "[!] yt-dlp bulunamadi. Kurmak icin:"
+  echo "[!] yt-dlp not found. Install it with:"
   echo "    brew install yt-dlp ffmpeg"
   echo ""
 fi
 
 if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "[!] ffmpeg bulunamadi (MP4 birlestirme ve GIF icin gerekli). Kurmak icin:"
+  echo "[!] ffmpeg not found (required for MP4 merging and GIF conversion). Install it with:"
   echo "    brew install ffmpeg"
   echo ""
 fi
@@ -34,7 +34,7 @@ if [ ! -f "$CONFIG_FILE" ]; then
     cp "$SCRIPT_DIR/../config.default.txt" "$CONFIG_FILE"
   else
     cat > "$CONFIG_FILE" <<'EOF'
-# yt-dlp Hizli Indirici Ayarlari
+# video-downloader Settings
 DOWNLOAD_DIR=
 MAX_SIDE=1920
 NO_PLAYLIST=true
@@ -50,7 +50,7 @@ cat > "$CONFIG_DIR/run-download.sh" <<'EOF'
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 RAW_URI="${1:-}"
-CONFIG_FILE="$HOME/.ytdlp-quick/config.txt"
+CONFIG_FILE="$HOME/.video-downloader/config.txt"
 
 DOWNLOAD_DIR=""
 MAX_SIDE="1920"
@@ -76,7 +76,7 @@ fi
 
 # Expand leading ~ in DOWNLOAD_DIR
 if [ -z "$DOWNLOAD_DIR" ]; then
-  DOWNLOAD_DIR="$HOME/Movies/yt-dlp"
+  DOWNLOAD_DIR="$HOME/Movies/video-downloader"
 else
   DOWNLOAD_DIR="${DOWNLOAD_DIR/#\~/$HOME}"
 fi
@@ -108,14 +108,14 @@ MODE="$(echo "$PARSED" | sed -n '1p')"
 TARGET_URL="$(echo "$PARSED" | sed -n '2p')"
 
 if ! echo "$TARGET_URL" | grep -Eq '^https?://[^[:space:]"'"'"'`]+$'; then
-  echo "Hata: Gecersiz video linki."
-  read -r -p "Kapatmak icin Enter'a basin..."
+  echo "Error: Invalid video URL."
+  read -r -p "Press Enter to close..."
   exit 1
 fi
 
 if ! command -v yt-dlp >/dev/null 2>&1; then
-  echo "Hata: yt-dlp kurulu degil. (brew install yt-dlp ffmpeg)"
-  read -r -p "Kapatmak icin Enter'a basin..."
+  echo "Error: yt-dlp is not installed. (brew install yt-dlp ffmpeg)"
+  read -r -p "Press Enter to close..."
   exit 1
 fi
 
@@ -125,18 +125,18 @@ if [ "$NO_PLAYLIST" != "false" ]; then
 fi
 
 clear
-echo "[$MODE] Indiriliyor..."
-echo "Klasor: $DOWNLOAD_DIR"
+echo "[$MODE] Downloading..."
+echo "Folder: $DOWNLOAD_DIR"
 echo ""
 
 if [ "$MODE" = "gif" ]; then
   if ! command -v ffmpeg >/dev/null 2>&1; then
-    echo "Hata: GIF donusumu icin ffmpeg gerekli. (brew install ffmpeg)"
-    read -r -p "Kapatmak icin Enter'a basin..."
+    echo "Error: ffmpeg is required for GIF conversion. (brew install ffmpeg)"
+    read -r -p "Press Enter to close..."
     exit 1
   fi
 
-  TMP_DIR="$(mktemp -d /tmp/ytdlp-gif.XXXXXX)"
+  TMP_DIR="$(mktemp -d /tmp/video-downloader-gif.XXXXXX)"
   trap 'rm -rf "$TMP_DIR"' EXIT
 
   GIF_CAP="$MAX_SIDE"
@@ -152,8 +152,8 @@ if [ "$MODE" = "gif" ]; then
 
   if [ "$STATUS" -ne 0 ]; then
     echo ""
-    echo "Indirme basarisiz (kod: $STATUS)."
-    read -r -p "Kapatmak icin Enter'a basin..."
+    echo "Download failed (exit code: $STATUS)."
+    read -r -p "Press Enter to close..."
     exit "$STATUS"
   fi
 
@@ -167,20 +167,20 @@ if [ "$MODE" = "gif" ]; then
   done
 
   echo ""
-  echo "GIF donusturuluyor..."
+  echo "Converting to GIF..."
   ffmpeg -y -v error -stats -i "$SRC_FILE" \
     -vf "fps=${GIF_FPS},scale='min(${GIF_MAX_WIDTH},iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5" \
     -loop 0 "$OUT_GIF"
   STATUS=$?
 
   if [ "$STATUS" -eq 0 ]; then
-    osascript -e "display notification \"$(basename "$OUT_GIF")\" with title \"GIF Indirildi\"" >/dev/null 2>&1 || true
-    echo "Tamamlandi: $(basename "$OUT_GIF")"
+    osascript -e "display notification \"$(basename "$OUT_GIF")\" with title \"GIF Saved\"" >/dev/null 2>&1 || true
+    echo "Done: $(basename "$OUT_GIF")"
     sleep 2
     exit 0
   else
-    echo "GIF donusturme hatasi."
-    read -r -p "Kapatmak icin Enter'a basin..."
+    echo "GIF conversion failed."
+    read -r -p "Press Enter to close..."
     exit "$STATUS"
   fi
 else
@@ -195,15 +195,15 @@ else
   STATUS=$?
 
   if [ "$STATUS" -eq 0 ]; then
-    osascript -e "display notification \"Video MP4 olarak kaydedildi.\" with title \"MP4 Indirildi\"" >/dev/null 2>&1 || true
+    osascript -e "display notification \"Video saved as MP4.\" with title \"MP4 Saved\"" >/dev/null 2>&1 || true
     echo ""
-    echo "Tamamlandi!"
+    echo "Done!"
     sleep 2
     exit 0
   else
     echo ""
-    echo "Indirme basarisiz (kod: $STATUS)."
-    read -r -p "Kapatmak icin Enter'a basin..."
+    echo "Download failed (exit code: $STATUS)."
+    read -r -p "Press Enter to close..."
     exit "$STATUS"
   fi
 fi
@@ -217,7 +217,7 @@ RAW_URI="${1:-}"
 osascript - "$RAW_URI" <<'APPLESCRIPT'
 on run argv
   set theUri to item 1 of argv
-  set cmd to "/bin/bash \"$HOME/.ytdlp-quick/run-download.sh\" " & quoted form of theUri & " && exit"
+  set cmd to "/bin/bash \"$HOME/.video-downloader/run-download.sh\" " & quoted form of theUri & " && exit"
   tell application "Finder"
     set screenBounds to bounds of window of desktop
     set sw to item 3 of screenBounds
@@ -239,10 +239,10 @@ chmod +x "$CONFIG_DIR/launch.sh"
 
 # --- Build native macOS URL handler .app bundle ---
 rm -rf "$APP_PATH"
-TMP_AS="$(mktemp /tmp/ytdlp-quick.XXXXXX.applescript)"
+TMP_AS="$(mktemp /tmp/video-downloader.XXXXXX.applescript)"
 cat > "$TMP_AS" <<'EOF'
 on open location this_URL
-    do shell script "/bin/bash \"$HOME/.ytdlp-quick/launch.sh\" " & quoted form of this_URL
+    do shell script "/bin/bash \"$HOME/.video-downloader/launch.sh\" " & quoted form of this_URL
 end open location
 EOF
 
@@ -250,14 +250,14 @@ osacompile -o "$APP_PATH" "$TMP_AS"
 rm -f "$TMP_AS"
 
 PLIST="$APP_PATH/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.local.ytdlpquick" "$PLIST" 2>/dev/null || \
-  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.local.ytdlpquick" "$PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.local.videodownloader" "$PLIST" 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.local.videodownloader" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$PLIST" 2>/dev/null || \
   /usr/libexec/PlistBuddy -c "Set :LSUIElement true" "$PLIST"
 /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string ytdlp-quick" "$PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string video-downloader" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ytdlp" "$PLIST"
 
@@ -267,12 +267,15 @@ if [ -x "$LSREGISTER" ]; then
   "$LSREGISTER" -f "$APP_PATH"
 fi
 
-echo "[OK] ytdlp:// protokolu macOS'a kaydedildi ($APP_PATH)."
-echo "[OK] Ayar dosyasi: $CONFIG_FILE"
-echo "[OK] Varsayilan indirme klasoru: $HOME/Movies/yt-dlp"
+echo "[OK] Registered ytdlp:// protocol in macOS ($APP_PATH)."
+echo "[OK] Config file: $CONFIG_FILE"
+echo "[OK] Default download folder: $HOME/Movies/video-downloader"
 echo ""
-if [ -f "$SCRIPT_DIR/../tarayici-butonu.html" ]; then
-  echo "Tarayici butonunu eklemek icin tarayici-butonu.html aciliyor..."
-  open "$SCRIPT_DIR/../tarayici-butonu.html"
+echo "Next step: Import \"bookmarks.html\" in your browser's Bookmark Manager"
+echo "(Cmd+Option+B -> Menu -> Import bookmarks) to add save-mp4 and save-gif with custom icons."
+echo ""
+if [ -f "$SCRIPT_DIR/../browser-buttons.html" ]; then
+  echo "Opening browser-buttons.html..."
+  open "$SCRIPT_DIR/../browser-buttons.html"
 fi
-echo "Kurulum tamamlandi!"
+echo "Setup complete!"

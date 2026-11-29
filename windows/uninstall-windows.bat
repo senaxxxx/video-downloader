@@ -2,12 +2,12 @@
 chcp 65001 >nul
 setlocal
 
-echo ytdlp:// protokolu kaldiriliyor...
+echo Removing ytdlp:// protocol...
 reg delete "HKCU\Software\Classes\ytdlp" /f >nul 2>&1
 
-if exist "%LOCALAPPDATA%\ytdlp-quick" (
-    rmdir /S /Q "%LOCALAPPDATA%\ytdlp-quick"
+if exist "%LOCALAPPDATA%\video-downloader" (
+    rmdir /S /Q "%LOCALAPPDATA%\video-downloader"
 )
 
-echo [OK] Kaldirildi. (Ayar dosyaniz %USERPROFILE%\.ytdlp-quick\config.txt korundu.)
+echo [OK] Uninstalled. (Your settings file %USERPROFILE%\.video-downloader\config.txt was kept.)
 pause

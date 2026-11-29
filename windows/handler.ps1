@@ -13,7 +13,7 @@ using System.Drawing;
 using System.Text;
 using System.Windows.Forms;
 
-namespace YtdlpQuickUi
+namespace VideoDownloaderUi
 {
     public class NoActivateForm : Form
     {
@@ -125,7 +125,7 @@ function Find-ToolPath([string]$exeName) {
 }
 
 # --- Load / initialize config ---
-$configDir = Join-Path $env:USERPROFILE ".ytdlp-quick"
+$configDir = Join-Path $env:USERPROFILE ".video-downloader"
 $configFile = Join-Path $configDir "config.txt"
 $logFile = Join-Path $configDir "last-error.log"
 
@@ -135,19 +135,19 @@ if (-not (Test-Path $configDir)) {
 
 if (-not (Test-Path $configFile)) {
     $defaultConfig = @(
-        "# yt-dlp Hizli Indirici Ayarlari"
-        "# Degisiklik yapmak icin bu dosyayi duzenleyip kaydetmeniz yeterlidir."
+        "# video-downloader Settings"
+        "# Edit and save this file to change your download preferences."
         ""
-        "# Videolarin kaydedilecegi klasor (bos birakirsaniz varsayilan: %USERPROFILE%\Videos\yt-dlp)"
+        "# Folder where videos and GIFs are saved (leave empty for default: %USERPROFILE%\Videos\video-downloader)"
         "DOWNLOAD_DIR="
         ""
-        "# Maksimum cozunurluk uzun kenar siniri (1920 = 1920x1080 / 1080x1920 / 1280x1280 tam iner, 4K -> 1080p duser)"
+        "# Maximum long-edge resolution (1920 = 1920x1080 / 1080x1920 / 1280x1280 full size, 4K capped to 1080p)"
         "MAX_SIDE=1920"
         ""
-        "# Playlist/Mix linkine tiklaninca sadece o videoyu indir (true / false)"
+        "# Download only the current video when clicking on a playlist/mix URL (true / false)"
         "NO_PLAYLIST=true"
         ""
-        "# GIF donusturme ayarlari"
+        "# GIF conversion settings (used by the save-gif bookmark)"
         "GIF_FPS=15"
         "GIF_MAX_WIDTH=640"
     ) -join "`r`n"
@@ -175,7 +175,7 @@ foreach ($line in [System.IO.File]::ReadAllLines($configFile, [System.Text.Encod
 
 $downloadDir = [Environment]::ExpandEnvironmentVariables($cfg["DOWNLOAD_DIR"]).Trim()
 if ([string]::IsNullOrWhiteSpace($downloadDir)) {
-    $downloadDir = Join-Path $env:USERPROFILE "Videos\yt-dlp"
+    $downloadDir = Join-Path $env:USERPROFILE "Videos\video-downloader"
 }
 if (-not (Test-Path $downloadDir)) {
     New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null
@@ -221,7 +221,7 @@ if ($RawUri -match '^ytdlp://') {
 if ($mode -ne "gif") { $mode = "mp4" }
 
 # --- Slot allocation so multiple downloads stack neatly in bottom-right ---
-$slotDir = Join-Path $env:TEMP "ytdlp-quick-slots"
+$slotDir = Join-Path $env:TEMP "video-downloader-slots"
 if (-not (Test-Path $slotDir)) { New-Item -ItemType Directory -Path $slotDir -Force | Out-Null }
 
 $mySlot = 0
@@ -247,11 +247,11 @@ for ($s = 0; $s -lt 5; $s++) {
 }
 
 # --- Build sleek compact corner widget ---
-$formWidth = 356
+$formWidth = 368
 $formHeight = 104
 
-$form = New-Object YtdlpQuickUi.NoActivateForm
-$form.Text = "yt-dlp"
+$form = New-Object VideoDownloaderUi.NoActivateForm
+$form.Text = "video-downloader"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
 $form.TopMost = $true
@@ -292,12 +292,12 @@ $form.Controls.Add($lblBadge)
 
 # Video title label
 $lblTitle = New-Object System.Windows.Forms.Label
-$lblTitle.Text = "Bağlanıyor..."
+$lblTitle.Text = "Connecting..."
 $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $lblTitle.ForeColor = [System.Drawing.Color]::FromArgb(236, 240, 248)
 $lblTitle.AutoEllipsis = $true
 $lblTitle.Location = New-Object System.Drawing.Point(56, 12)
-$lblTitle.Size = New-Object System.Drawing.Size(262, 20)
+$lblTitle.Size = New-Object System.Drawing.Size(274, 20)
 $form.Controls.Add($lblTitle)
 
 # Close / Cancel button
@@ -306,7 +306,7 @@ $btnClose.Text = "×"
 $btnClose.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
 $btnClose.ForeColor = [System.Drawing.Color]::FromArgb(148, 163, 184)
 $btnClose.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-$btnClose.Location = New-Object System.Drawing.Point(324, 8)
+$btnClose.Location = New-Object System.Drawing.Point(336, 8)
 $btnClose.Size = New-Object System.Drawing.Size(24, 24)
 $btnClose.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnClose.Add_MouseEnter({ $btnClose.ForeColor = [System.Drawing.Color]::White })
@@ -317,7 +317,7 @@ $form.Controls.Add($btnClose)
 $progTrack = New-Object System.Windows.Forms.Panel
 $progTrack.BackColor = [System.Drawing.Color]::FromArgb(38, 44, 60)
 $progTrack.Location = New-Object System.Drawing.Point(12, 44)
-$progTrack.Size = New-Object System.Drawing.Size(332, 8)
+$progTrack.Size = New-Object System.Drawing.Size(344, 8)
 $form.Controls.Add($progTrack)
 
 $progFill = New-Object System.Windows.Forms.Panel
@@ -328,7 +328,7 @@ $progTrack.Controls.Add($progFill)
 
 # Status text
 $lblStatus = New-Object System.Windows.Forms.Label
-$lblStatus.Text = "Video bilgisi alınıyor..."
+$lblStatus.Text = "Fetching video info..."
 $lblStatus.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
 $lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(156, 167, 188)
 $lblStatus.AutoEllipsis = $true
@@ -338,27 +338,27 @@ $form.Controls.Add($lblStatus)
 
 # Folder button
 $btnFolder = New-Object System.Windows.Forms.Button
-$btnFolder.Text = "Klasör"
+$btnFolder.Text = "Folder"
 $btnFolder.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $btnFolder.ForeColor = [System.Drawing.Color]::FromArgb(220, 226, 238)
 $btnFolder.BackColor = [System.Drawing.Color]::FromArgb(38, 44, 60)
 $btnFolder.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnFolder.FlatAppearance.BorderSize = 0
 $btnFolder.Location = New-Object System.Drawing.Point(236, 64)
-$btnFolder.Size = New-Object System.Drawing.Size(52, 24)
+$btnFolder.Size = New-Object System.Drawing.Size(54, 24)
 $btnFolder.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnFolder)
 
 # Settings button
 $btnSettings = New-Object System.Windows.Forms.Button
-$btnSettings.Text = "Ayar"
+$btnSettings.Text = "Settings"
 $btnSettings.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $btnSettings.ForeColor = [System.Drawing.Color]::FromArgb(220, 226, 238)
 $btnSettings.BackColor = [System.Drawing.Color]::FromArgb(38, 44, 60)
 $btnSettings.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSettings.FlatAppearance.BorderSize = 0
-$btnSettings.Location = New-Object System.Drawing.Point(294, 64)
-$btnSettings.Size = New-Object System.Drawing.Size(50, 24)
+$btnSettings.Location = New-Object System.Drawing.Point(296, 64)
+$btnSettings.Size = New-Object System.Drawing.Size(60, 24)
 $btnSettings.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnSettings)
 
@@ -433,7 +433,7 @@ function Set-DoneState([string]$filePath) {
     $progFill.Width = $progTrack.Width
     $progFill.BackColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
     $lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(74, 222, 128)
-    $lblStatus.Text = "Tamamlandı!"
+    $lblStatus.Text = "Done!"
     $script:doneTicks = 0
 }
 
@@ -452,21 +452,21 @@ $ytdlpExe  = Find-ToolPath "yt-dlp"
 $ffmpegExe = Find-ToolPath "ffmpeg"
 
 if ([string]::IsNullOrWhiteSpace($targetUrl) -or ($targetUrl -notmatch '^https?://[^\s"''`]+$')) {
-    $lblTitle.Text = "Geçersiz link"
-    Set-ErrorState "Desteklenen bir video adresi bulunamadı."
+    $lblTitle.Text = "Invalid link"
+    Set-ErrorState "No supported video URL found."
 } elseif ([string]::IsNullOrWhiteSpace($ytdlpExe)) {
-    $lblTitle.Text = "yt-dlp bulunamadı"
-    Set-ErrorState "yt-dlp kurulu değil veya PATH içinde değil."
+    $lblTitle.Text = "yt-dlp not found"
+    Set-ErrorState "yt-dlp is not installed or not in PATH."
 } elseif (($mode -eq "gif") -and ([string]::IsNullOrWhiteSpace($ffmpegExe))) {
-    $lblTitle.Text = "ffmpeg bulunamadı"
-    Set-ErrorState "GIF dönüşümü için ffmpeg gereklidir."
+    $lblTitle.Text = "ffmpeg not found"
+    Set-ErrorState "ffmpeg is required for GIF conversion."
 } else {
     # Start yt-dlp download
     $script:stage = "download"
     $argsList = New-Object System.Collections.Generic.List[string]
 
     if ($mode -eq "gif") {
-        $script:tempGifDir = Join-Path $env:TEMP ("ytdlp-gif-" + [Guid]::NewGuid().ToString("N"))
+        $script:tempGifDir = Join-Path $env:TEMP ("video-downloader-gif-" + [Guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $script:tempGifDir -Force | Out-Null
         $gifCap = [Math]::Min($maxSide, 1280)
         $argsList.Add("-f")
@@ -508,7 +508,7 @@ if ([string]::IsNullOrWhiteSpace($targetUrl) -or ($targetUrl -notmatch '^https?:
     $argsList.Add("--")
     $argsList.Add("`"$targetUrl`"")
 
-    $script:runner = New-Object YtdlpQuickUi.AsyncProcessRunner
+    $script:runner = New-Object VideoDownloaderUi.AsyncProcessRunner
     $script:runner.Start($ytdlpExe, ($argsList -join " "))
 }
 
@@ -580,7 +580,7 @@ $timer.Add_Tick({
         }
         elseif ($outLine -match '^\[Merger\]|^\[Fixup') {
             $script:indeterminate = $true
-            $lblStatus.Text = "MP4 birleştiriliyor..."
+            $lblStatus.Text = "Merging MP4..."
         }
     }
 
@@ -591,7 +591,7 @@ $timer.Add_Tick({
 
         if ($script:stage -eq "download") {
             if ($code -ne 0) {
-                $shortErr = "İndirme başarısız (kod: $code)"
+                $shortErr = "Download failed (code: $code)"
                 for ($i = $script:errLines.Count - 1; $i -ge 0; $i--) {
                     if ($script:errLines[$i] -match 'ERROR:\s*(.+)') {
                         $shortErr = $Matches[1].Trim()
@@ -611,7 +611,7 @@ $timer.Add_Tick({
                 }
 
                 if ([string]::IsNullOrWhiteSpace($srcFile) -or -not (Test-Path $srcFile)) {
-                    Set-ErrorState "GIF için video dosyası bulunamadı."
+                    Set-ErrorState "Downloaded video file not found for GIF."
                     return
                 }
 
@@ -619,12 +619,12 @@ $timer.Add_Tick({
                 $script:finalFile = Get-UniqueGifPath $downloadDir $baseName
                 $script:stage = "gif"
                 $script:indeterminate = $true
-                $lblStatus.Text = "GIF dönüştürülüyor..."
+                $lblStatus.Text = "Converting to GIF..."
 
                 $vf = "fps=$gifFps,scale='min($gifWidth,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5"
                 $ffArgs = "-y -i `"$srcFile`" -vf `"$vf`" -loop 0 `"$($script:finalFile)`""
 
-                $script:runner = New-Object YtdlpQuickUi.AsyncProcessRunner
+                $script:runner = New-Object VideoDownloaderUi.AsyncProcessRunner
                 $script:runner.Start($ffmpegExe, $ffArgs)
             } else {
                 Set-DoneState $script:downloadedFile
@@ -637,7 +637,7 @@ $timer.Add_Tick({
             if ($code -eq 0 -and (Test-Path $script:finalFile)) {
                 Set-DoneState $script:finalFile
             } else {
-                Set-ErrorState "GIF dönüştürme hatası (kod: $code)"
+                Set-ErrorState "GIF conversion failed (code: $code)"
             }
         }
     }

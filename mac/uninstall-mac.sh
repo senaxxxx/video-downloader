@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-rm -rf "$HOME/Applications/YTDLPQuick.app"
-rm -f "$HOME/.ytdlp-quick/launch.sh" "$HOME/.ytdlp-quick/run-download.sh"
+rm -rf "$HOME/Applications/VideoDownloader.app"
+rm -f "$HOME/.video-downloader/launch.sh" "$HOME/.video-downloader/run-download.sh"
 
-echo "[OK] Kaldirildi. (Ayar dosyaniz ~/.ytdlp-quick/config.txt korundu.)"
+echo "[OK] Uninstalled. (Your settings file ~/.video-downloader/config.txt was kept.)"

@@ -1,58 +1,63 @@
 # video-downloader
 
-Tarayıcıda video izlerken **kopyala-yapıştır yapmadan**, yer imi çubuğundaki tek tıkla çalışan **`save-mp4`** ve **`save-gif`** butonlarıyla video/GIF indirmeyi sağlayan hafif bir `yt-dlp` + `ffmpeg` aracı (Windows & macOS).
+One-click browser bookmarklets (**`save-mp4`** and **`save-gif`**) to download videos as MP4 or convert them to GIF directly from your bookmarks bar—no copy-pasting URLs—powered by `yt-dlp` and `ffmpeg` on **Windows** and **macOS**.
 
-## Özellikler
-- **Tek tıkla MP4 ve GIF indirme:** Yer imi çubuğunda özel ikonlu `save-mp4` ve `save-gif` kısayolları.
-- **Akıllı çözünürlük sınırı:** Videonun doğal çözünürlüğü korunur; 2K/4K gibi büyük videolar otomatik olarak en fazla **1080p (1K)** olacak şekilde indirilir.
-- **Odak çalmayan mini ilerleme penceresi:** Windows'ta sağ alt köşede küçük bir ilerleme kartı açılır ve bitince otomatik kapanır; macOS'ta sağ altta kompakt bir Terminal penceresi çalışıp bildirim göndererek kapanır.
-- **Tek dosyadan kolay ayar:** İndirme klasörü, çözünürlük sınırı ve GIF ayarları `config.txt` üzerinden değiştirilebilir.
+## Features
+- **One-click MP4 & GIF downloads:** Custom-icon **`save-mp4`** and **`save-gif`** bookmarks right on your bookmarks bar.
+- **Smart resolution cap:** Downloads videos at their native resolution up to **1080p** (automatically caps 2K/4K sources to 1080p).
+- **Non-intrusive progress UI:** Opens a small, non-focus-stealing progress card in the bottom-right corner on Windows (and a compact corner Terminal window with macOS notification on Mac), then auto-closes when finished.
+- **Simple configuration:** Customize your download folder, max resolution, playlist behavior, and GIF settings in a single `config.txt` file.
 
 ---
 
-## Kurulum
+## Setup
 
-### 1. Gereksinimler & Protokol Kurulumu
+### 1. Install Dependencies & Protocol Handler
 
 **Windows**
-1. `yt-dlp` ve `ffmpeg` kurulu olsun:
+1. Install `yt-dlp` and `ffmpeg`:
    ```powershell
    winget install yt-dlp.yt-dlp Gyan.FFmpeg
    ```
-2. `windows\install-windows.bat` dosyasına çift tıkla.
+2. Double-click `windows\install-windows.bat`.
 
 **macOS**
-1. `yt-dlp` ve `ffmpeg` kurulu değilse Terminal'de çalıştır:
+1. Install `yt-dlp` and `ffmpeg`:
    ```bash
    brew install yt-dlp ffmpeg
    ```
-2. Kurulum script'ini çalıştır:
+2. Run the setup script:
    ```bash
    chmod +x mac/install-mac.sh && ./mac/install-mac.sh
    ```
 
-### 2. Tarayıcı Yer İmlerini Ekleme (`save-mp4` & `save-gif`)
+### 2. Add the Bookmarks (`save-mp4` & `save-gif` with Custom Icons)
 
-**İkonlu Ekleme (Önerilen):**
-Tarayıcılar sürükle-bırak edilen `javascript:` yer imlerinde ikon yerine boş küre gösterir. Özel mavi/mor ikonların görünmesi için hazır **`bookmarks.html`** dosyasını içe aktar:
-1. Tarayıcıda Yer İmleri Yöneticisi'ni aç (**Windows:** `Ctrl + Shift + O`, **Mac:** `Cmd + Option + B`).
-2. Sağ üstteki `⋮` menüsünden **Yer işaretlerini içe aktar (Import bookmarks)** seçeneğine tıkla ve repo içindeki `bookmarks.html` dosyasını seç.
-3. İçe aktarılan **`save-mp4`** ve **`save-gif`** kısayollarını Yer İmleri Çubuğu'na taşı.
+Browsers display a blank globe icon for dragged `javascript:` links. Importing the included **`bookmarks.html`** gives both bookmarks their custom blue & purple icons automatically:
 
-> Alternatif olarak `tarayici-butonu.html` dosyasını açıp `bookmarks.html` indirebilir veya butonları doğrudan sürükleyip bırakabilirsin.
+1. Open your browser's **Bookmark Manager** (**Windows:** `Ctrl + Shift + O`, **macOS:** `Cmd + Option + B`).
+2. Click the top-right `⋮` menu → **Import bookmarks** and select **`bookmarks.html`** from this repository.
+3. Drag **`save-mp4`** and **`save-gif`** out onto your Bookmarks Bar.
+4. On first use, check **"Always allow"** when your browser prompts to open the protocol handler.
+
+> You can also open `browser-buttons.html` for a guided setup page with a one-click `bookmarks.html` download button.
 
 ---
 
-## Ayarları Değiştirme
+## Configuration
 
-* **Windows:** `C:\Users\<kullanıcı>\.ytdlp-quick\config.txt` (veya sağ alttaki mini penceredeki **Ayar** butonuna tıkla)
-* **macOS:** `~/.ytdlp-quick/config.txt`
+* **Windows:** `%USERPROFILE%\.video-downloader\config.txt` (or click **Settings** on the corner progress card)
+* **macOS:** `~/.video-downloader/config.txt`
 
-Örnek `config.txt`:
+Example `config.txt`:
 ```ini
-DOWNLOAD_DIR=D:\Videolarim
+DOWNLOAD_DIR=D:\Videos
 MAX_SIDE=1920
 NO_PLAYLIST=true
 GIF_FPS=15
 GIF_MAX_WIDTH=640
 ```
+
+## Uninstall
+- **Windows:** Run `windows\uninstall-windows.bat`
+- **macOS:** Run `./mac/uninstall-mac.sh`

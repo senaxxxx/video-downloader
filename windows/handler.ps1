@@ -1,11 +1,19 @@
 ﻿param(
-    [string]$RawUri = ""
+    [string]$RawUri = "",
+    [switch]$PrecompileOnly
 )
 
 $ErrorActionPreference = "Stop"
 
-# --- C# helpers: non-focus-stealing form + thread-safe async process runner ---
-Add-Type -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing") -TypeDefinition @"
+# --- Fast cached C# UI/process helper DLL (avoids running csc.exe on every click) ---
+$installDir = Join-Path $env:LOCALAPPDATA "video-downloader"
+if (-not (Test-Path -LiteralPath $installDir)) {
+    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+}
+$uiDllPath = Join-Path $installDir "VideoDownloaderUi.v1.dll"
+
+if (-not (Test-Path -LiteralPath $uiDllPath)) {
+    $csharpSrc = @"
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -87,58 +95,117 @@ namespace VideoDownloaderUi
     }
 }
 "@
-
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-[System.Windows.Forms.Application]::EnableVisualStyles()
-
-# --- Refresh PATH from Registry (browsers often hold stale PATH) + search WinGet packages ---
-$machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
-$userPath    = [Environment]::GetEnvironmentVariable("Path", "User")
-$combinedPath = @($env:Path, $userPath, $machinePath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-$env:Path = ($combinedPath -join ";")
-
-$extraPaths = @(
-    (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links"),
-    (Join-Path $env:USERPROFILE "scoop\shims")
-)
-foreach ($p in $extraPaths) {
-    if ((Test-Path $p) -and ($env:Path -notlike "*$p*")) {
-        $env:Path = "$p;$env:Path"
+    $tmpDll = Join-Path $installDir ("VideoDownloaderUi." + [Guid]::NewGuid().ToString("N") + ".dll")
+    try {
+        Add-Type -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing") -TypeDefinition $csharpSrc -OutputAssembly $tmpDll -OutputType Library
+        Move-Item -LiteralPath $tmpDll -Destination $uiDllPath -Force -ErrorAction SilentlyContinue
+    } catch {
+        Remove-Item -LiteralPath $tmpDll -Force -ErrorAction SilentlyContinue
     }
 }
 
+if (Test-Path -LiteralPath $uiDllPath) {
+    Add-Type -Path $uiDllPath
+} else {
+    Add-Type -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing") -TypeDefinition $csharpSrc
+}
+
+# --- Fast cached tool path lookup (avoids recursive disk scans on every click) ---
+$toolCacheFile = Join-Path $installDir "tools.cache"
+$cachedTools = @{}
+if (Test-Path -LiteralPath $toolCacheFile) {
+    foreach ($line in [System.IO.File]::ReadAllLines($toolCacheFile, [System.Text.Encoding]::UTF8)) {
+        $eq = $line.IndexOf("=")
+        if ($eq -gt 0) {
+            $tk = $line.Substring(0, $eq).Trim()
+            $tv = $line.Substring($eq + 1).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($tv) -and (Test-Path -LiteralPath $tv)) {
+                $cachedTools[$tk] = $tv
+            }
+        }
+    }
+}
+
+$script:pathRefreshed = $false
+function Ensure-FullPath {
+    if ($script:pathRefreshed) { return }
+    $script:pathRefreshed = $true
+    $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $userPath    = [Environment]::GetEnvironmentVariable("Path", "User")
+    $combinedPath = @($env:Path, $userPath, $machinePath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    $env:Path = ($combinedPath -join ";")
+
+    foreach ($p in @(
+        (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links"),
+        (Join-Path $env:USERPROFILE "scoop\shims")
+    )) {
+        if ((Test-Path -LiteralPath $p) -and ($env:Path -notlike "*$p*")) {
+            $env:Path = "$p;$env:Path"
+        }
+    }
+}
+
+$script:cacheDirty = $false
 function Find-ToolPath([string]$exeName) {
-    $cmd = Get-Command $exeName -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
+    if ($cachedTools.ContainsKey($exeName) -and (Test-Path -LiteralPath $cachedTools[$exeName])) {
+        return $cachedTools[$exeName]
+    }
+
+    Ensure-FullPath
+    $cmd = Get-Command $exeName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) {
+        $cachedTools[$exeName] = $cmd.Source
+        $script:cacheDirty = $true
+        return $cmd.Source
+    }
 
     $wingetPkgs = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
-    if (Test-Path $wingetPkgs) {
+    if (Test-Path -LiteralPath $wingetPkgs) {
         $found = Get-ChildItem -Path $wingetPkgs -Filter "$exeName.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($found) {
             $dir = $found.DirectoryName
             if ($env:Path -notlike "*$dir*") { $env:Path = "$dir;$env:Path" }
+            $cachedTools[$exeName] = $found.FullName
+            $script:cacheDirty = $true
             return $found.FullName
         }
     }
     return $null
 }
 
+$ytdlpExe   = Find-ToolPath "yt-dlp"
+$ffmpegExe  = Find-ToolPath "ffmpeg"
+$ffprobeExe = Find-ToolPath "ffprobe"
+$curlExe    = Find-ToolPath "curl"
+
+if ($script:cacheDirty) {
+    $cacheLines = $cachedTools.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }
+    [System.IO.File]::WriteAllLines($toolCacheFile, $cacheLines, [System.Text.Encoding]::UTF8)
+}
+
+if ($PrecompileOnly) {
+    exit 0
+}
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
 # --- Load / initialize config ---
 $configDir = Join-Path $env:USERPROFILE ".video-downloader"
 $configFile = Join-Path $configDir "config.txt"
 $logFile = Join-Path $configDir "last-error.log"
 
-if (-not (Test-Path $configDir)) {
+if (-not (Test-Path -LiteralPath $configDir)) {
     New-Item -ItemType Directory -Path $configDir -Force | Out-Null
 }
 
-if (-not (Test-Path $configFile)) {
+if (-not (Test-Path -LiteralPath $configFile)) {
     $defaultConfig = @(
         "# video-downloader Settings"
         "# Edit and save this file to change your download preferences."
         ""
-        "# Folder where videos and GIFs are saved (leave empty for default: %USERPROFILE%\Videos\video-downloader)"
+        "# Folder where videos and GIFs are saved (leave empty for default: %USERPROFILE%\Downloads)"
         "DOWNLOAD_DIR="
         ""
         "# Maximum long-edge resolution (1920 = 1920x1080 / 1080x1920 / 1280x1280 full size, 4K capped to 1080p)"
@@ -147,7 +214,7 @@ if (-not (Test-Path $configFile)) {
         "# Download only the current video when clicking on a playlist/mix URL (true / false)"
         "NO_PLAYLIST=true"
         ""
-        "# GIF conversion settings (used by the save-gif bookmark)"
+        "# GIF conversion settings (used when a GIF or silent short clip is detected)"
         "GIF_FPS=15"
         "GIF_MAX_WIDTH=640"
     ) -join "`r`n"
@@ -175,9 +242,9 @@ foreach ($line in [System.IO.File]::ReadAllLines($configFile, [System.Text.Encod
 
 $downloadDir = [Environment]::ExpandEnvironmentVariables($cfg["DOWNLOAD_DIR"]).Trim()
 if ([string]::IsNullOrWhiteSpace($downloadDir)) {
-    $downloadDir = Join-Path $env:USERPROFILE "Videos\video-downloader"
+    $downloadDir = Join-Path $env:USERPROFILE "Downloads"
 }
-if (-not (Test-Path $downloadDir)) {
+if (-not (Test-Path -LiteralPath $downloadDir)) {
     New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null
 }
 
@@ -193,7 +260,7 @@ $gifWidth = 640
 if (-not [int]::TryParse($cfg["GIF_MAX_WIDTH"], [ref]$gifWidth) -or $gifWidth -lt 160 -or $gifWidth -gt 1280) { $gifWidth = 640 }
 
 # --- Parse ytdlp:// URI ---
-$mode = "mp4"
+$mode = "auto"
 $targetUrl = ""
 
 if ($RawUri -match '^ytdlp://') {
@@ -210,7 +277,6 @@ if ($RawUri -match '^ytdlp://') {
             }
         }
     } else {
-        # Fallback: ytdlp://<encoded-url>
         $rawPart = $RawUri.Substring(8).TrimEnd("/")
         $targetUrl = [System.Uri]::UnescapeDataString($rawPart).Trim()
     }
@@ -218,19 +284,22 @@ if ($RawUri -match '^ytdlp://') {
     $targetUrl = $RawUri.Trim()
 }
 
-if ($mode -ne "gif") { $mode = "mp4" }
+if ($mode -notin @("auto", "mp4", "gif")) { $mode = "auto" }
+
+$isDirectGifUrl = ($targetUrl -match '\.gif(\?.*|#.*)?$')
+$isKnownGifSite = ($targetUrl -match '^https?://([^/]+\.)?(tenor\.com|giphy\.com|gfycat\.com)/' -or $targetUrl -match '\.gifv(\?.*|#.*)?$')
 
 # --- Slot allocation so multiple downloads stack neatly in bottom-right ---
 $slotDir = Join-Path $env:TEMP "video-downloader-slots"
-if (-not (Test-Path $slotDir)) { New-Item -ItemType Directory -Path $slotDir -Force | Out-Null }
+if (-not (Test-Path -LiteralPath $slotDir)) { New-Item -ItemType Directory -Path $slotDir -Force | Out-Null }
 
 $mySlot = 0
 $mySlotFile = ""
 for ($s = 0; $s -lt 5; $s++) {
     $sf = Join-Path $slotDir ("slot-" + $s + ".pid")
     $occupied = $false
-    if (Test-Path $sf) {
-        $oldPidStr = (Get-Content $sf -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if (Test-Path -LiteralPath $sf) {
+        $oldPidStr = (Get-Content -LiteralPath $sf -ErrorAction SilentlyContinue | Select-Object -First 1)
         $oldPid = 0
         if ([int]::TryParse($oldPidStr, [ref]$oldPid)) {
             if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {
@@ -241,7 +310,7 @@ for ($s = 0; $s -lt 5; $s++) {
     if (-not $occupied) {
         $mySlot = $s
         $mySlotFile = $sf
-        Set-Content -Path $sf -Value $PID -Force
+        Set-Content -LiteralPath $sf -Value $PID -Force
         break
     }
 }
@@ -265,7 +334,6 @@ $posY = $workArea.Bottom - $formHeight - 14 - ($mySlot * ($formHeight + 10))
 if ($posY -lt $workArea.Top + 14) { $posY = $workArea.Top + 14 }
 $form.Location = New-Object System.Drawing.Point($posX, $posY)
 
-# Subtle border paint
 $form.Add_Paint({
     param($sender, $e)
     $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(52, 60, 80), 1)
@@ -273,15 +341,13 @@ $form.Add_Paint({
     $pen.Dispose()
 })
 
-# Mode badge (MP4 / GIF)
-$accentColor = if ($mode -eq "gif") {
-    [System.Drawing.Color]::FromArgb(139, 92, 246)
-} else {
-    [System.Drawing.Color]::FromArgb(59, 130, 246)
-}
+$blueAccent   = [System.Drawing.Color]::FromArgb(59, 130, 246)
+$purpleAccent = [System.Drawing.Color]::FromArgb(139, 92, 246)
+$initialGif   = ($mode -eq "gif" -or $isDirectGifUrl -or $isKnownGifSite)
+$accentColor  = if ($initialGif) { $purpleAccent } else { $blueAccent }
 
 $lblBadge = New-Object System.Windows.Forms.Label
-$lblBadge.Text = $mode.ToUpperInvariant()
+$lblBadge.Text = if ($initialGif) { "GIF" } else { "DL" }
 $lblBadge.Font = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Bold)
 $lblBadge.ForeColor = [System.Drawing.Color]::White
 $lblBadge.BackColor = $accentColor
@@ -290,7 +356,6 @@ $lblBadge.Location = New-Object System.Drawing.Point(12, 12)
 $lblBadge.Size = New-Object System.Drawing.Size(36, 18)
 $form.Controls.Add($lblBadge)
 
-# Video title label
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.Text = "Connecting..."
 $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
@@ -300,7 +365,6 @@ $lblTitle.Location = New-Object System.Drawing.Point(56, 12)
 $lblTitle.Size = New-Object System.Drawing.Size(274, 20)
 $form.Controls.Add($lblTitle)
 
-# Close / Cancel button
 $btnClose = New-Object System.Windows.Forms.Label
 $btnClose.Text = "×"
 $btnClose.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
@@ -313,7 +377,6 @@ $btnClose.Add_MouseEnter({ $btnClose.ForeColor = [System.Drawing.Color]::White }
 $btnClose.Add_MouseLeave({ $btnClose.ForeColor = [System.Drawing.Color]::FromArgb(148, 163, 184) })
 $form.Controls.Add($btnClose)
 
-# Custom slim progress bar
 $progTrack = New-Object System.Windows.Forms.Panel
 $progTrack.BackColor = [System.Drawing.Color]::FromArgb(38, 44, 60)
 $progTrack.Location = New-Object System.Drawing.Point(12, 44)
@@ -326,9 +389,8 @@ $progFill.Location = New-Object System.Drawing.Point(0, 0)
 $progFill.Size = New-Object System.Drawing.Size(70, 8)
 $progTrack.Controls.Add($progFill)
 
-# Status text
 $lblStatus = New-Object System.Windows.Forms.Label
-$lblStatus.Text = "Fetching video info..."
+$lblStatus.Text = "Fetching media info..."
 $lblStatus.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
 $lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(156, 167, 188)
 $lblStatus.AutoEllipsis = $true
@@ -336,7 +398,6 @@ $lblStatus.Location = New-Object System.Drawing.Point(12, 66)
 $lblStatus.Size = New-Object System.Drawing.Size(218, 22)
 $form.Controls.Add($lblStatus)
 
-# Folder button
 $btnFolder = New-Object System.Windows.Forms.Button
 $btnFolder.Text = "Folder"
 $btnFolder.Font = New-Object System.Drawing.Font("Segoe UI", 8)
@@ -349,7 +410,6 @@ $btnFolder.Size = New-Object System.Drawing.Size(54, 24)
 $btnFolder.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnFolder)
 
-# Settings button
 $btnSettings = New-Object System.Windows.Forms.Button
 $btnSettings.Text = "Settings"
 $btnSettings.Font = New-Object System.Drawing.Font("Segoe UI", 8)
@@ -363,12 +423,14 @@ $btnSettings.Cursor = [System.Windows.Forms.Cursors]::Hand
 $form.Controls.Add($btnSettings)
 
 # --- State variables ---
-$script:stage = "init" # init | download | gif | done | error
+$script:stage = "init" # init | direct_gif | download | gif | done | error
 $script:indeterminate = $true
 $script:animPos = 0
 $script:downloadedFile = ""
 $script:finalFile = ""
-$script:tempGifDir = ""
+$script:deleteAfterGif = ""
+$script:metaFile = ""
+$script:downloadStartTime = [DateTime]::Now
 $script:runner = $null
 $script:errLines = New-Object System.Collections.Generic.List[string]
 $script:doneTicks = 0
@@ -378,7 +440,7 @@ $form.Add_MouseEnter({ $script:userHovered = $true })
 $form.Add_MouseLeave({ $script:userHovered = $false })
 
 $btnFolder.Add_Click({
-    if (-not [string]::IsNullOrWhiteSpace($script:finalFile) -and (Test-Path $script:finalFile)) {
+    if (-not [string]::IsNullOrWhiteSpace($script:finalFile) -and (Test-Path -LiteralPath $script:finalFile)) {
         Start-Process "explorer.exe" -ArgumentList "/select,`"$($script:finalFile)`""
     } else {
         Start-Process "explorer.exe" -ArgumentList "`"$downloadDir`""
@@ -389,27 +451,34 @@ $btnSettings.Add_Click({
     Start-Process "notepad.exe" -ArgumentList "`"$configFile`""
 })
 
+function Cleanup-TempFiles {
+    if (-not [string]::IsNullOrWhiteSpace($script:metaFile) -and (Test-Path -LiteralPath $script:metaFile)) {
+        Remove-Item -LiteralPath $script:metaFile -Force -ErrorAction SilentlyContinue
+    }
+    if (-not [string]::IsNullOrWhiteSpace($mySlotFile) -and (Test-Path -LiteralPath $mySlotFile)) {
+        Remove-Item -LiteralPath $mySlotFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $cleanupAndClose = {
     if ($script:runner -ne $null) { $script:runner.Kill() }
-    if (-not [string]::IsNullOrWhiteSpace($script:tempGifDir) -and (Test-Path $script:tempGifDir)) {
-        Remove-Item -Path $script:tempGifDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    if (-not [string]::IsNullOrWhiteSpace($mySlotFile) -and (Test-Path $mySlotFile)) {
-        Remove-Item -Path $mySlotFile -Force -ErrorAction SilentlyContinue
-    }
+    Cleanup-TempFiles
     $form.Close()
 }
 
 $btnClose.Add_Click($cleanupAndClose)
 $form.Add_FormClosed({
     if ($script:runner -ne $null) { $script:runner.Kill() }
-    if (-not [string]::IsNullOrWhiteSpace($script:tempGifDir) -and (Test-Path $script:tempGifDir)) {
-        Remove-Item -Path $script:tempGifDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    if (-not [string]::IsNullOrWhiteSpace($mySlotFile) -and (Test-Path $mySlotFile)) {
-        Remove-Item -Path $mySlotFile -Force -ErrorAction SilentlyContinue
-    }
+    Cleanup-TempFiles
 })
+
+function Set-Badge([string]$label, [System.Drawing.Color]$color) {
+    $lblBadge.Text = $label
+    $lblBadge.BackColor = $color
+    if ($script:stage -ne "done" -and $script:stage -ne "error") {
+        $progFill.BackColor = $color
+    }
+}
 
 function Set-ErrorState([string]$msg) {
     $script:stage = "error"
@@ -425,10 +494,12 @@ function Set-ErrorState([string]$msg) {
     }
 }
 
-function Set-DoneState([string]$filePath) {
+function Set-DoneState([string]$filePath, [string]$badgeText, [System.Drawing.Color]$badgeColor) {
     $script:stage = "done"
     $script:finalFile = $filePath
     $script:indeterminate = $false
+    $lblBadge.Text = $badgeText
+    $lblBadge.BackColor = $badgeColor
     $progFill.Left = 0
     $progFill.Width = $progTrack.Width
     $progFill.BackColor = [System.Drawing.Color]::FromArgb(34, 197, 94)
@@ -437,56 +508,110 @@ function Set-DoneState([string]$filePath) {
     $script:doneTicks = 0
 }
 
-function Get-UniqueGifPath([string]$dir, [string]$baseName) {
-    $candidate = Join-Path $dir ($baseName + ".gif")
+function Get-UniqueFilePath([string]$dir, [string]$baseName, [string]$ext) {
+    $safe = ($baseName -replace '[\\/:*?"<>|]', '_').Trim()
+    if ([string]::IsNullOrWhiteSpace($safe)) { $safe = "download" }
+    $candidate = Join-Path $dir ($safe + $ext)
     $i = 2
-    while (Test-Path $candidate) {
-        $candidate = Join-Path $dir ($baseName + " (" + $i + ").gif")
+    while (Test-Path -LiteralPath $candidate) {
+        $candidate = Join-Path $dir ($safe + " (" + $i + ")" + $ext)
         $i++
     }
     return $candidate
 }
 
-# --- Validate URL & tools ---
-$ytdlpExe  = Find-ToolPath "yt-dlp"
-$ffmpegExe = Find-ToolPath "ffmpeg"
+function Test-IsSilentShortClip([string]$filePath, [string]$ffprobePath) {
+    if ([string]::IsNullOrWhiteSpace($ffprobePath) -or -not (Test-Path -LiteralPath $filePath)) { return $false }
+    try {
+        $psiA = New-Object System.Diagnostics.ProcessStartInfo
+        $psiA.FileName = $ffprobePath
+        $psiA.Arguments = "-v error -select_streams a -show_entries stream=codec_type -of csv=p=0 `"$filePath`""
+        $psiA.UseShellExecute = $false
+        $psiA.CreateNoWindow = $true
+        $psiA.RedirectStandardOutput = $true
+        $pA = [System.Diagnostics.Process]::Start($psiA)
+        $audioOut = $pA.StandardOutput.ReadToEnd().Trim()
+        $pA.WaitForExit(5000) | Out-Null
+        if (-not [string]::IsNullOrWhiteSpace($audioOut)) { return $false }
 
+        $psiD = New-Object System.Diagnostics.ProcessStartInfo
+        $psiD.FileName = $ffprobePath
+        $psiD.Arguments = "-v error -show_entries format=duration -of csv=p=0 `"$filePath`""
+        $psiD.UseShellExecute = $false
+        $psiD.CreateNoWindow = $true
+        $psiD.RedirectStandardOutput = $true
+        $pD = [System.Diagnostics.Process]::Start($psiD)
+        $durStr = $pD.StandardOutput.ReadToEnd().Trim()
+        $pD.WaitForExit(5000) | Out-Null
+
+        $dur = 0.0
+        if ([double]::TryParse($durStr, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$dur)) {
+            return ($dur -gt 0.0 -and $dur -le 30.0)
+        }
+    } catch { }
+    return $false
+}
+
+function Resolve-DownloadedFile {
+    # 1. Preferred: UTF-8 path written by yt-dlp --print-to-file
+    if (-not [string]::IsNullOrWhiteSpace($script:metaFile) -and (Test-Path -LiteralPath $script:metaFile)) {
+        $lines = @([System.IO.File]::ReadAllLines($script:metaFile, [System.Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+            $cand = ([string]$lines[$i]).Trim()
+            if (Test-Path -LiteralPath $cand) { return $cand }
+        }
+    }
+    # 2. Stdout fallback
+    if (-not [string]::IsNullOrWhiteSpace($script:downloadedFile) -and (Test-Path -LiteralPath $script:downloadedFile)) {
+        return $script:downloadedFile
+    }
+    # 3. Newest media file in downloadDir created/modified during this download
+    $cutoff = $script:downloadStartTime.AddSeconds(-3)
+    $newest = Get-ChildItem -LiteralPath $downloadDir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $cutoff -and $_.Extension -match '^\.(mp4|gif|webm|mkv|mov)$' } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if ($newest) { return $newest.FullName }
+    return ""
+}
+
+# --- Start download immediately ---
 if ([string]::IsNullOrWhiteSpace($targetUrl) -or ($targetUrl -notmatch '^https?://[^\s"''`]+$')) {
     $lblTitle.Text = "Invalid link"
-    Set-ErrorState "No supported video URL found."
+    Set-ErrorState "No supported media URL found."
+} elseif ($isDirectGifUrl -and -not [string]::IsNullOrWhiteSpace($curlExe)) {
+    $uriObj = [System.Uri]$targetUrl
+    $rawName = [System.IO.Path]::GetFileNameWithoutExtension([System.Uri]::UnescapeDataString($uriObj.AbsolutePath))
+    $script:finalFile = Get-UniqueFilePath $downloadDir $rawName ".gif"
+    $lblTitle.Text = [System.IO.Path]::GetFileName($script:finalFile)
+    $lblStatus.Text = "Downloading GIF..."
+    $script:stage = "direct_gif"
+    $script:runner = New-Object VideoDownloaderUi.AsyncProcessRunner
+    $script:runner.Start($curlExe, "-fL -sS -o `"$($script:finalFile)`" `"$targetUrl`"")
 } elseif ([string]::IsNullOrWhiteSpace($ytdlpExe)) {
     $lblTitle.Text = "yt-dlp not found"
     Set-ErrorState "yt-dlp is not installed or not in PATH."
-} elseif (($mode -eq "gif") -and ([string]::IsNullOrWhiteSpace($ffmpegExe))) {
-    $lblTitle.Text = "ffmpeg not found"
-    Set-ErrorState "ffmpeg is required for GIF conversion."
 } else {
-    # Start yt-dlp download
     $script:stage = "download"
-    $argsList = New-Object System.Collections.Generic.List[string]
+    $script:downloadStartTime = [DateTime]::Now
+    $script:metaFile = Join-Path $env:TEMP ("video-downloader-path-" + [Guid]::NewGuid().ToString("N") + ".txt")
 
-    if ($mode -eq "gif") {
-        $script:tempGifDir = Join-Path $env:TEMP ("video-downloader-gif-" + [Guid]::NewGuid().ToString("N"))
-        New-Item -ItemType Directory -Path $script:tempGifDir -Force | Out-Null
-        $gifCap = [Math]::Min($maxSide, 1280)
-        $argsList.Add("-f")
-        $argsList.Add("`"bv*[width<=?$gifCap][height<=?$gifCap]+ba/b[width<=?$gifCap][height<=?$gifCap]/b`"")
-        $argsList.Add("--merge-output-format")
-        $argsList.Add("mp4")
-        $argsList.Add("-o")
-        $argsList.Add("`"$($script:tempGifDir)\%(title).100s.%(ext)s`"")
-    } else {
-        $argsList.Add("-f")
-        $argsList.Add("`"bv*[width<=?$maxSide][height<=?$maxSide]+ba/b[width<=?$maxSide][height<=?$maxSide]/b`"")
-        $argsList.Add("-S")
-        $argsList.Add("`"res,fps,ext:mp4:m4a,vcodec:h264`"")
-        $argsList.Add("--merge-output-format")
-        $argsList.Add("mp4")
-        $argsList.Add("--remux-video")
-        $argsList.Add("mp4")
-        $argsList.Add("-o")
-        $argsList.Add("`"$downloadDir\%(title).120s.%(ext)s`"")
-    }
+    $argsList = New-Object System.Collections.Generic.List[string]
+    $argsList.Add("-f")
+    $argsList.Add("`"bv*[width<=?$maxSide][height<=?$maxSide]+ba/b[width<=?$maxSide][height<=?$maxSide]/b`"")
+    $argsList.Add("-S")
+    $argsList.Add("`"res,fps,ext:mp4:m4a,vcodec:h264`"")
+    $argsList.Add("--merge-output-format")
+    $argsList.Add("mp4")
+    $argsList.Add("--remux-video")
+    $argsList.Add("`"webm>mp4/mkv>mp4/mov>mp4/flv>mp4`"")
+    $argsList.Add("-N")
+    $argsList.Add("4")
+    $argsList.Add("--no-warnings")
+    $argsList.Add("--socket-timeout")
+    $argsList.Add("15")
+    $argsList.Add("-o")
+    $argsList.Add("`"$downloadDir\%(title).120s.%(ext)s`"")
 
     if (-not [string]::IsNullOrWhiteSpace($ffmpegExe)) {
         $argsList.Add("--ffmpeg-location")
@@ -501,8 +626,9 @@ if ([string]::IsNullOrWhiteSpace($targetUrl) -or ($targetUrl -notmatch '^https?:
     $argsList.Add("--no-simulate")
     $argsList.Add("--print")
     $argsList.Add("`"before_dl:YTDLP_TITLE|%(title)s`"")
-    $argsList.Add("--print")
-    $argsList.Add("`"after_move:YTDLP_FILE|%(filepath)s`"")
+    $argsList.Add("--print-to-file")
+    $argsList.Add("`"after_move:%(filepath)s`"")
+    $argsList.Add("`"$($script:metaFile)`"")
     $argsList.Add("--progress-template")
     $argsList.Add("`"download:YTDLP_PROG|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s`"")
     $argsList.Add("--")
@@ -516,18 +642,16 @@ if ([string]::IsNullOrWhiteSpace($targetUrl) -or ($targetUrl -notmatch '^https?:
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 90
 $timer.Add_Tick({
-    # Animate indeterminate bar
     if ($script:indeterminate) {
         $script:animPos = ($script:animPos + 14) % ($progTrack.Width + 70)
         $progFill.Width = 70
         $progFill.Left = $script:animPos - 70
     }
 
-    # Auto-close 4.5s after completion unless hovered
     if ($script:stage -eq "done") {
         if (-not $script:userHovered) {
             $script:doneTicks++
-            if ($script:doneTicks -ge 50) {
+            if ($script:doneTicks -ge 45) {
                 $timer.Stop()
                 & $cleanupAndClose
             }
@@ -537,7 +661,6 @@ $timer.Add_Tick({
 
     if ($script:runner -eq $null) { return }
 
-    # Drain stderr
     $errLine = ""
     while ($script:runner.ErrQueue.TryDequeue([ref]$errLine)) {
         if (-not [string]::IsNullOrWhiteSpace($errLine)) {
@@ -545,16 +668,11 @@ $timer.Add_Tick({
         }
     }
 
-    # Drain stdout
     $outLine = ""
     while ($script:runner.OutQueue.TryDequeue([ref]$outLine)) {
         if ($outLine.StartsWith("YTDLP_TITLE|")) {
             $t = $outLine.Substring(12).Trim()
             if ($t.Length -gt 0) { $lblTitle.Text = $t }
-        }
-        elseif ($outLine.StartsWith("YTDLP_FILE|")) {
-            $f = $outLine.Substring(11).Trim()
-            if ($f.Length -gt 0) { $script:downloadedFile = $f }
         }
         elseif ($outLine.StartsWith("YTDLP_PROG|")) {
             $parts = $outLine.Split("|")
@@ -584,12 +702,19 @@ $timer.Add_Tick({
         }
     }
 
-    # Check if active process exited and streams drained
     if ($script:runner.IsFinished -and $script:runner.OutQueue.IsEmpty -and $script:runner.ErrQueue.IsEmpty) {
         $code = $script:runner.ExitCode
         $script:runner = $null
 
-        if ($script:stage -eq "download") {
+        if ($script:stage -eq "direct_gif") {
+            if ($code -eq 0 -and (Test-Path -LiteralPath $script:finalFile)) {
+                Set-DoneState $script:finalFile "GIF" $purpleAccent
+            } else {
+                Remove-Item -LiteralPath $script:finalFile -Force -ErrorAction SilentlyContinue
+                Set-ErrorState "GIF download failed (code: $code)"
+            }
+        }
+        elseif ($script:stage -eq "download") {
             if ($code -ne 0) {
                 $shortErr = "Download failed (code: $code)"
                 for ($i = $script:errLines.Count - 1; $i -ge 0; $i--) {
@@ -602,23 +727,31 @@ $timer.Add_Tick({
                 return
             }
 
+            $srcFile = Resolve-DownloadedFile
+            $ext = if (-not [string]::IsNullOrWhiteSpace($srcFile)) { [System.IO.Path]::GetExtension($srcFile).ToLowerInvariant() } else { "" }
+
+            if ($ext -eq ".gif") {
+                Set-DoneState $srcFile "GIF" $purpleAccent
+                return
+            }
+
+            # Auto-detect whether this media is actually a GIF (GIF site or silent short clip <= 30s)
+            $shouldConvertGif = $false
             if ($mode -eq "gif") {
-                # Locate downloaded file in temp folder if YTDLP_FILE wasn't emitted
-                $srcFile = $script:downloadedFile
-                if ([string]::IsNullOrWhiteSpace($srcFile) -or -not (Test-Path $srcFile)) {
-                    $first = Get-ChildItem -Path $script:tempGifDir -File | Select-Object -First 1
-                    if ($first) { $srcFile = $first.FullName }
+                $shouldConvertGif = $true
+            } elseif ($mode -eq "auto" -and -not [string]::IsNullOrWhiteSpace($srcFile) -and (Test-Path -LiteralPath $srcFile)) {
+                if ($isKnownGifSite -or (Test-IsSilentShortClip $srcFile $ffprobeExe)) {
+                    $shouldConvertGif = $true
                 }
+            }
 
-                if ([string]::IsNullOrWhiteSpace($srcFile) -or -not (Test-Path $srcFile)) {
-                    Set-ErrorState "Downloaded video file not found for GIF."
-                    return
-                }
-
+            if ($shouldConvertGif -and -not [string]::IsNullOrWhiteSpace($ffmpegExe) -and (Test-Path -LiteralPath $srcFile)) {
                 $baseName = [System.IO.Path]::GetFileNameWithoutExtension($srcFile)
-                $script:finalFile = Get-UniqueGifPath $downloadDir $baseName
+                $script:finalFile = Get-UniqueFilePath $downloadDir $baseName ".gif"
+                $script:deleteAfterGif = $srcFile
                 $script:stage = "gif"
                 $script:indeterminate = $true
+                Set-Badge "GIF" $purpleAccent
                 $lblStatus.Text = "Converting to GIF..."
 
                 $vf = "fps=$gifFps,scale='min($gifWidth,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5"
@@ -627,15 +760,15 @@ $timer.Add_Tick({
                 $script:runner = New-Object VideoDownloaderUi.AsyncProcessRunner
                 $script:runner.Start($ffmpegExe, $ffArgs)
             } else {
-                Set-DoneState $script:downloadedFile
+                Set-DoneState $srcFile "MP4" $blueAccent
             }
         }
         elseif ($script:stage -eq "gif") {
-            if (-not [string]::IsNullOrWhiteSpace($script:tempGifDir) -and (Test-Path $script:tempGifDir)) {
-                Remove-Item -Path $script:tempGifDir -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            if ($code -eq 0 -and (Test-Path $script:finalFile)) {
-                Set-DoneState $script:finalFile
+            if ($code -eq 0 -and (Test-Path -LiteralPath $script:finalFile)) {
+                if (-not [string]::IsNullOrWhiteSpace($script:deleteAfterGif) -and (Test-Path -LiteralPath $script:deleteAfterGif)) {
+                    Remove-Item -LiteralPath $script:deleteAfterGif -Force -ErrorAction SilentlyContinue
+                }
+                Set-DoneState $script:finalFile "GIF" $purpleAccent
             } else {
                 Set-ErrorState "GIF conversion failed (code: $code)"
             }

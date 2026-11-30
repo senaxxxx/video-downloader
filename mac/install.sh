@@ -1,8 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SRC_DIR="$ROOT_DIR/src"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONFIG_DIR="$HOME/.video-downloader"
 CONFIG_FILE="$CONFIG_DIR/config.txt"
 APP_DIR="$HOME/Applications"
@@ -16,27 +15,36 @@ echo ""
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-# Auto-install missing dependencies via Homebrew if available
 MISSING=()
-command -v yt-dlp >/dev/null 2>&1 || MISSING+=(yt-dlp)
-command -v ffmpeg >/dev/null 2>&1 || MISSING+=(ffmpeg)
+if command -v yt-dlp >/dev/null 2>&1; then
+  echo "[OK] yt-dlp is already installed."
+else
+  MISSING+=(yt-dlp)
+fi
+
+if command -v ffmpeg >/dev/null 2>&1; then
+  echo "[OK] ffmpeg is already installed."
+else
+  MISSING+=(ffmpeg)
+fi
 
 if [ "${#MISSING[@]}" -gt 0 ]; then
+  echo "[!] Missing: ${MISSING[*]}"
   if command -v brew >/dev/null 2>&1; then
-    echo "[..] Installing missing dependencies via Homebrew: ${MISSING[*]}"
-    brew install "${MISSING[@]}"
+    read -r -p "Install via Homebrew now? (y/N): " ANS
+    if [[ "$ANS" =~ ^[Yy]$ ]]; then
+      brew install "${MISSING[@]}"
+    fi
   else
-    echo "[!] Missing dependencies: ${MISSING[*]}"
     echo "    Install Homebrew (https://brew.sh) and run: brew install ${MISSING[*]}"
-    echo ""
   fi
 fi
 
 mkdir -p "$CONFIG_DIR" "$APP_DIR"
 
 if [ ! -f "$CONFIG_FILE" ]; then
-  if [ -f "$SRC_DIR/config.default.txt" ]; then
-    cp "$SRC_DIR/config.default.txt" "$CONFIG_FILE"
+  if [ -f "$SCRIPT_DIR/config.default.txt" ]; then
+    cp "$SCRIPT_DIR/config.default.txt" "$CONFIG_FILE"
   else
     cat > "$CONFIG_FILE" <<'EOF'
 # video-downloader Settings
@@ -80,7 +88,7 @@ if [ -f "$CONFIG_FILE" ]; then
 fi
 
 if [ -z "$DOWNLOAD_DIR" ]; then
-  DOWNLOAD_DIR="$HOME/Movies/video-downloader"
+  DOWNLOAD_DIR="$HOME/Downloads"
 else
   DOWNLOAD_DIR="${DOWNLOAD_DIR/#\~/$HOME}"
 fi
@@ -89,19 +97,19 @@ mkdir -p "$DOWNLOAD_DIR"
 PARSED="$(python3 - "$RAW_URI" <<'PYEOF'
 import sys, urllib.parse
 raw = sys.argv[1] if len(sys.argv) > 1 else ""
-mode = "mp4"
+mode = "auto"
 url = ""
 if raw.startswith("ytdlp://"):
     if "?" in raw:
         qs = urllib.parse.parse_qs(raw.split("?", 1)[1].rstrip("/"))
-        mode = (qs.get("mode", ["mp4"])[0]).strip().lower()
+        mode = (qs.get("mode", ["auto"])[0]).strip().lower()
         url = (qs.get("url", [""])[0]).strip()
     else:
         url = urllib.parse.unquote(raw[8:].rstrip("/")).strip()
 elif raw.startswith("http://") or raw.startswith("https://"):
     url = raw.strip()
-if mode != "gif":
-    mode = "mp4"
+if mode not in ("auto", "mp4", "gif"):
+    mode = "auto"
 print(mode)
 print(url)
 PYEOF
@@ -111,9 +119,37 @@ MODE="$(echo "$PARSED" | sed -n '1p')"
 TARGET_URL="$(echo "$PARSED" | sed -n '2p')"
 
 if ! echo "$TARGET_URL" | grep -Eq '^https?://[^[:space:]"'"'"'`]+$'; then
-  echo "Error: Invalid video URL."
+  echo "Error: Invalid media URL."
   read -r -p "Press Enter to close..."
   exit 1
+fi
+
+clear
+echo "Downloading..."
+echo "Folder: $DOWNLOAD_DIR"
+echo ""
+
+# Direct .gif URL -> save directly without re-encoding
+if echo "$TARGET_URL" | grep -Eiq '\.gif(\?.*|#.*)?$'; then
+  RAW_NAME="$(python3 -c 'import sys, os, urllib.parse; p=urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).path); b=os.path.splitext(os.path.basename(p))[0] or "download"; print(b)' "$TARGET_URL")"
+  OUT_GIF="$DOWNLOAD_DIR/${RAW_NAME}.gif"
+  N=2
+  while [ -e "$OUT_GIF" ]; do
+    OUT_GIF="$DOWNLOAD_DIR/${RAW_NAME} (${N}).gif"
+    N=$((N + 1))
+  done
+
+  if curl -fL -o "$OUT_GIF" "$TARGET_URL"; then
+    osascript -e "display notification \"$(basename "$OUT_GIF")\" with title \"GIF Saved\"" >/dev/null 2>&1 || true
+    echo "Done: $(basename "$OUT_GIF")"
+    sleep 2
+    exit 0
+  else
+    rm -f "$OUT_GIF"
+    echo "GIF download failed."
+    read -r -p "Press Enter to close..."
+    exit 1
+  fi
 fi
 
 if ! command -v yt-dlp >/dev/null 2>&1; then
@@ -127,40 +163,59 @@ if [ "$NO_PLAYLIST" != "false" ]; then
   EXTRA_ARGS+=(--no-playlist)
 fi
 
-clear
-echo "[$MODE] Downloading..."
-echo "Folder: $DOWNLOAD_DIR"
-echo ""
+META_FILE="$(mktemp /tmp/video-downloader-path.XXXXXX)"
+trap 'rm -f "$META_FILE"' EXIT
 
+yt-dlp \
+  -f "bv*[width<=?${MAX_SIDE}][height<=?${MAX_SIDE}]+ba/b[width<=?${MAX_SIDE}][height<=?${MAX_SIDE}]/b" \
+  -S "res,fps,ext:mp4:m4a,vcodec:h264" \
+  --merge-output-format mp4 \
+  --remux-video "webm>mp4/mkv>mp4/mov>mp4/flv>mp4" \
+  -N 4 \
+  --no-warnings \
+  --socket-timeout 15 \
+  --no-simulate \
+  --print-to-file "after_move:%(filepath)s" "$META_FILE" \
+  "${EXTRA_ARGS[@]}" \
+  -o "$DOWNLOAD_DIR/%(title).120s.%(ext)s" \
+  -- "$TARGET_URL"
+STATUS=$?
+
+if [ "$STATUS" -ne 0 ]; then
+  echo ""
+  echo "Download failed (exit code: $STATUS)."
+  read -r -p "Press Enter to close..."
+  exit "$STATUS"
+fi
+
+SRC_FILE="$(tail -n 1 "$META_FILE" 2>/dev/null || true)"
+EXT_LOWER="$(echo "${SRC_FILE##*.}" | tr '[:upper:]' '[:lower:]')"
+
+if [ "$EXT_LOWER" = "gif" ]; then
+  osascript -e "display notification \"$(basename "$SRC_FILE")\" with title \"GIF Saved\"" >/dev/null 2>&1 || true
+  echo "Done: $(basename "$SRC_FILE")"
+  sleep 2
+  exit 0
+fi
+
+# Auto-detect whether this media should be converted to GIF (GIF site or silent short clip <= 30s)
+CONVERT_GIF=0
 if [ "$MODE" = "gif" ]; then
-  if ! command -v ffmpeg >/dev/null 2>&1; then
-    echo "Error: ffmpeg is required for GIF conversion. (brew install ffmpeg)"
-    read -r -p "Press Enter to close..."
-    exit 1
+  CONVERT_GIF=1
+elif [ "$MODE" = "auto" ] && [ -n "$SRC_FILE" ] && [ -f "$SRC_FILE" ]; then
+  if echo "$TARGET_URL" | grep -Eiq '(^https?://([^/]+\.)?(tenor\.com|giphy\.com|gfycat\.com)/)|(\.gifv(\?|#|$))'; then
+    CONVERT_GIF=1
+  elif command -v ffprobe >/dev/null 2>&1; then
+    AUDIO_STREAMS="$(ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 "$SRC_FILE" 2>/dev/null || true)"
+    DUR="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$SRC_FILE" 2>/dev/null || true)"
+    if [ -z "$AUDIO_STREAMS" ] && [ -n "$DUR" ]; then
+      IS_SHORT="$(python3 -c 'import sys; d=float(sys.argv[1]); print("1" if 0 < d <= 30.0 else "0")' "$DUR" 2>/dev/null || echo 0)"
+      [ "$IS_SHORT" = "1" ] && CONVERT_GIF=1
+    fi
   fi
+fi
 
-  TMP_DIR="$(mktemp -d /tmp/video-downloader-gif.XXXXXX)"
-  trap 'rm -rf "$TMP_DIR"' EXIT
-
-  GIF_CAP="$MAX_SIDE"
-  [ "$GIF_CAP" -gt 1280 ] && GIF_CAP=1280
-
-  yt-dlp \
-    -f "bv*[width<=?${GIF_CAP}][height<=?${GIF_CAP}]+ba/b[width<=?${GIF_CAP}][height<=?${GIF_CAP}]/b" \
-    --merge-output-format mp4 \
-    "${EXTRA_ARGS[@]}" \
-    -o "$TMP_DIR/%(title).100s.%(ext)s" \
-    -- "$TARGET_URL"
-  STATUS=$?
-
-  if [ "$STATUS" -ne 0 ]; then
-    echo ""
-    echo "Download failed (exit code: $STATUS)."
-    read -r -p "Press Enter to close..."
-    exit "$STATUS"
-  fi
-
-  SRC_FILE="$(find "$TMP_DIR" -maxdepth 1 -type f | head -n 1)"
+if [ "$CONVERT_GIF" -eq 1 ] && command -v ffmpeg >/dev/null 2>&1 && [ -f "$SRC_FILE" ]; then
   BASE_NAME="$(basename "${SRC_FILE%.*}")"
   OUT_GIF="$DOWNLOAD_DIR/${BASE_NAME}.gif"
   N=2
@@ -171,45 +226,26 @@ if [ "$MODE" = "gif" ]; then
 
   echo ""
   echo "Converting to GIF..."
-  ffmpeg -y -v error -stats -i "$SRC_FILE" \
+  if ffmpeg -y -v error -stats -i "$SRC_FILE" \
     -vf "fps=${GIF_FPS},scale='min(${GIF_MAX_WIDTH},iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5" \
-    -loop 0 "$OUT_GIF"
-  STATUS=$?
-
-  if [ "$STATUS" -eq 0 ]; then
+    -loop 0 "$OUT_GIF"; then
+    rm -f "$SRC_FILE"
     osascript -e "display notification \"$(basename "$OUT_GIF")\" with title \"GIF Saved\"" >/dev/null 2>&1 || true
     echo "Done: $(basename "$OUT_GIF")"
     sleep 2
     exit 0
   else
-    echo "GIF conversion failed."
+    echo "GIF conversion failed (original MP4 kept)."
     read -r -p "Press Enter to close..."
-    exit "$STATUS"
-  fi
-else
-  yt-dlp \
-    -f "bv*[width<=?${MAX_SIDE}][height<=?${MAX_SIDE}]+ba/b[width<=?${MAX_SIDE}][height<=?${MAX_SIDE}]/b" \
-    -S "res,fps,ext:mp4:m4a,vcodec:h264" \
-    --merge-output-format mp4 \
-    --remux-video mp4 \
-    "${EXTRA_ARGS[@]}" \
-    -o "$DOWNLOAD_DIR/%(title).120s.%(ext)s" \
-    -- "$TARGET_URL"
-  STATUS=$?
-
-  if [ "$STATUS" -eq 0 ]; then
-    osascript -e "display notification \"Video saved as MP4.\" with title \"MP4 Saved\"" >/dev/null 2>&1 || true
-    echo ""
-    echo "Done!"
-    sleep 2
-    exit 0
-  else
-    echo ""
-    echo "Download failed (exit code: $STATUS)."
-    read -r -p "Press Enter to close..."
-    exit "$STATUS"
+    exit 1
   fi
 fi
+
+osascript -e "display notification \"$(basename "$SRC_FILE")\" with title \"MP4 Saved\"" >/dev/null 2>&1 || true
+echo ""
+echo "Done!"
+sleep 2
+exit 0
 EOF
 chmod +x "$CONFIG_DIR/run-download.sh"
 
@@ -269,16 +305,14 @@ if [ -x "$LSREGISTER" ]; then
   "$LSREGISTER" -f "$APP_PATH"
 fi
 
-echo "[OK] Setup complete!"
-echo "[OK] Downloads folder: $HOME/Movies/video-downloader"
+echo ""
+echo "[OK] ytdlp:// protocol registered ($APP_PATH)."
+echo "[OK] Downloads folder: $HOME/Downloads"
 echo "[OK] Config file:      $CONFIG_FILE"
 echo ""
-echo "Last step — add the bookmarks with custom icons:"
-echo "  1. Open your browser's Bookmark Manager (Cmd + Option + B)"
-echo "  2. Menu (top-right) -> Import bookmarks -> select \"bookmarks.html\""
-echo "  3. Move \"save-mp4\" and \"save-gif\" to your Bookmarks Bar"
+echo "Last step - load the browser extension:"
+echo "  1. Open chrome://extensions (or edge://extensions / brave://extensions)"
+echo "  2. Enable \"Developer mode\" (top-right)"
+echo "  3. Click \"Load unpacked\" and select the \"extension\" folder"
+echo "  4. Pin \"video-downloader\" to your toolbar"
 echo ""
-
-if [ -f "$ROOT_DIR/bookmarks.html" ]; then
-  open -R "$ROOT_DIR/bookmarks.html"
-fi

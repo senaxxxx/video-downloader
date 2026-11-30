@@ -1,37 +1,46 @@
 # video-downloader
 
-One-click **`save-mp4`** and **`save-gif`** browser bookmarks to download videos and GIFs from any site without copy-pasting URLs (powered by `yt-dlp` + `ffmpeg`, for Windows & macOS).
-
-## Setup (2 Steps)
-
-### 1. Run the Installer
-* **Windows:** Double-click **`install-windows.bat`**
-* **macOS:** Run `chmod +x install-mac.sh && ./install-mac.sh`
-
-*(Automatically installs `yt-dlp` & `ffmpeg` if missing and registers the local download handler.)*
-
-### 2. Add the Bookmarks (`save-mp4` & `save-gif`)
-1. Open your browser's **Bookmark Manager** (**Windows:** `Ctrl + Shift + O`, **macOS:** `Cmd + Option + B`).
-2. Click the top-right `⋮` menu → **Import bookmarks** → select **`bookmarks.html`**.
-3. Drag **`save-mp4`** and **`save-gif`** onto your Bookmarks Bar.
-
----
-
-## Usage
-Open any video page and click **`save-mp4`** or **`save-gif`** on your Bookmarks Bar.
-* Videos download at native quality (capped at **1080p** for 2K/4K sources) via a small non-intrusive corner progress card.
-* Default folder: `%USERPROFILE%\Videos\video-downloader` (Windows) or `~/Movies/video-downloader` (macOS).
-* Settings: `%USERPROFILE%\.video-downloader\config.txt` (Windows) or `~/.video-downloader/config.txt` (macOS).
+One-click browser extension & local downloader that automatically saves videos as **MP4** and GIFs as **GIF** directly to your **Downloads** folder—powered by `yt-dlp` and `ffmpeg` (Windows & macOS).
 
 ## Project Structure
 ```text
 video-downloader/
-├── install-windows.bat   # Windows installer
-├── install-mac.sh        # macOS installer
-├── bookmarks.html        # Custom-icon save-mp4 & save-gif bookmarks
-└── src/                  # Internal scripts, default config & uninstallers
+├── windows/        # Windows installer, uninstaller, handler & default config
+├── mac/            # macOS installer, uninstaller & default config
+├── extension/      # Browser extension (Chrome, Edge, Brave, Arc, Opera)
+└── README.md
 ```
 
+## Setup (3 Steps)
+
+### 1. Download
+Download or clone this repository into a permanent folder you won't delete (e.g. `Documents\video-downloader`), since the browser loads the unpacked extension from the `extension/` folder.
+
+### 2. Run the Installer
+* **Windows:** Double-click `windows\install.bat`
+* **macOS:** Run `chmod +x mac/install.sh && ./mac/install.sh`
+
+*(Automatically detects existing `yt-dlp` & `ffmpeg` installations and prompts before installing anything missing.)*
+
+### 3. Load the Browser Extension
+1. Open **`chrome://extensions`** *(or `edge://extensions` / `brave://extensions`)*.
+2. Enable **Developer mode** (top-right).
+3. Click **Load unpacked** and select the **`extension`** folder.
+4. Pin **video-downloader** to your toolbar.
+
+---
+
+## Usage
+Open any video or GIF page and **click the toolbar icon once** *(or right-click → **Download video / GIF**, or press `Alt + Shift + D`)*:
+* **Automatic format detection:** Regular videos save as **MP4** (native resolution up to **1080p**); direct `.gif` links, Tenor/Giphy pages, and short silent GIF clips (like X/Twitter & Reddit GIFs) automatically save as **GIF**.
+* **Non-intrusive progress:** A small corner progress card shows status and auto-closes when finished.
+* On first click, check **"Always allow"** when your browser asks permission to open `video-downloader`.
+
+### Defaults & Settings
+* **Downloads folder:** `%USERPROFILE%\Downloads` (Windows) or `~/Downloads` (macOS)
+* **Config file:** `%USERPROFILE%\.video-downloader\config.txt` (Windows) or `~/.video-downloader/config.txt` (macOS)
+
 ## Uninstall
-* **Windows:** Run `src\uninstall-windows.bat`
-* **macOS:** Run `./src/uninstall-mac.sh`
+* **Windows:** Run `windows\uninstall.bat`
+* **macOS:** Run `./mac/uninstall.sh`
+* **Browser:** Remove **video-downloader** from `chrome://extensions`

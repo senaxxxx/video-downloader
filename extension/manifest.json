@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "video-downloader",
+  "version": "1.0.0",
+  "description": "One-click video and GIF downloader powered by yt-dlp and ffmpeg.",
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "scripting",
+    "contextMenus"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Download video / GIF",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "download-media": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Download current video or GIF"
+    }
+  }
+}

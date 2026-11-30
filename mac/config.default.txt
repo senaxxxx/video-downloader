@@ -2,8 +2,8 @@
 # Edit and save this file to change your download preferences.
 
 # Folder where videos and GIFs are saved (leave empty for default)
-# Windows default: %USERPROFILE%\Videos\video-downloader
-# macOS default:   ~/Movies/video-downloader
+# Windows default: %USERPROFILE%\Downloads
+# macOS default:   ~/Downloads
 DOWNLOAD_DIR=
 
 # Maximum long-edge resolution (px)
@@ -14,6 +14,6 @@ MAX_SIDE=1920
 # Download only the current video when clicking on a playlist/mix URL (true / false)
 NO_PLAYLIST=true
 
-# GIF conversion settings (used by the "save-gif" bookmark)
+# GIF conversion settings (used when a GIF or silent short clip is detected)
 GIF_FPS=15
 GIF_MAX_WIDTH=640
